@@ -76,7 +76,8 @@ class TestMigrationContent:
             # Add tables created in this file
             new_tables = re.findall(
                 r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)",
-                sql, re.IGNORECASE,
+                sql,
+                re.IGNORECASE,
             )
             created_tables.update(t.lower() for t in new_tables)
 
@@ -111,8 +112,8 @@ class TestMigrationContent:
         assert "CREATE INDEX" in sql
 
     def test_total_migration_count(self, migration_files):
-        """We have exactly 5 migrations."""
-        assert len(migration_files) == 5
+        """We have exactly 6 migrations."""
+        assert len(migration_files) == 6
 
 
 class TestSeedFiles:
@@ -141,3 +142,112 @@ class TestSeedFiles:
         seed_file = Path(__file__).parent.parent / "seeds" / "seed_products.sql"
         sql = seed_file.read_text()
         assert "0.00" in sql or "0," in sql
+
+
+class TestReviewsMigration:
+    """Structural tests for migration 006_create_reviews.sql."""
+
+    @pytest.fixture
+    def reviews_sql(self):
+        reviews_file = MIGRATIONS_DIR / "006_create_reviews.sql"
+        assert reviews_file.exists(), "006_create_reviews.sql not found"
+        return reviews_file.read_text()
+
+    def test_reviews_file_exists(self):
+        """Migration file 006_create_reviews.sql exists."""
+        assert (MIGRATIONS_DIR / "006_create_reviews.sql").exists()
+
+    def test_reviews_starts_with_comment(self, reviews_sql):
+        """Migration starts with a SQL comment."""
+        assert reviews_sql.strip().startswith("--")
+
+    def test_creates_reviews_table(self, reviews_sql):
+        """Migration creates the reviews table."""
+        assert "CREATE TABLE reviews" in reviews_sql
+
+    def test_has_serial_primary_key(self, reviews_sql):
+        """reviews table has a SERIAL PRIMARY KEY column."""
+        assert re.search(r"id\s+SERIAL\s+PRIMARY\s+KEY", reviews_sql, re.IGNORECASE)
+
+    def test_user_id_not_null(self, reviews_sql):
+        """user_id column is NOT NULL."""
+        assert re.search(r"user_id\s+INTEGER\s+NOT\s+NULL", reviews_sql, re.IGNORECASE)
+
+    def test_product_id_not_null(self, reviews_sql):
+        """product_id column is NOT NULL."""
+        assert re.search(
+            r"product_id\s+INTEGER\s+NOT\s+NULL", reviews_sql, re.IGNORECASE
+        )
+
+    def test_foreign_key_to_users(self, reviews_sql):
+        """user_id has a foreign key reference to users(id)."""
+        assert re.search(
+            r"REFERENCES\s+users\s*\(\s*id\s*\)", reviews_sql, re.IGNORECASE
+        )
+
+    def test_foreign_key_to_products(self, reviews_sql):
+        """product_id has a foreign key reference to products(id)."""
+        assert re.search(
+            r"REFERENCES\s+products\s*\(\s*id\s*\)", reviews_sql, re.IGNORECASE
+        )
+
+    def test_on_delete_cascade_for_user_fk(self, reviews_sql):
+        """user_id FK includes ON DELETE CASCADE."""
+        # Both FK lines must carry ON DELETE CASCADE; check it appears at least twice
+        matches = re.findall(r"ON\s+DELETE\s+CASCADE", reviews_sql, re.IGNORECASE)
+        assert len(matches) >= 2, "Expected ON DELETE CASCADE on both FK columns"
+
+    def test_rating_check_constraint(self, reviews_sql):
+        """rating column has a CHECK constraint enforcing values 1-5."""
+        assert re.search(r"rating\s+INTEGER\s+NOT\s+NULL", reviews_sql, re.IGNORECASE)
+        assert "CHECK" in reviews_sql.upper()
+        assert "rating" in reviews_sql.lower()
+
+    def test_review_text_nullable(self, reviews_sql):
+        """review_text column is TEXT with no NOT NULL (nullable)."""
+        assert re.search(r"review_text\s+TEXT", reviews_sql, re.IGNORECASE)
+        # Ensure NOT NULL does NOT immediately follow review_text
+        assert not re.search(
+            r"review_text\s+TEXT\s+NOT\s+NULL", reviews_sql, re.IGNORECASE
+        )
+
+    def test_created_at_with_default(self, reviews_sql):
+        """created_at column has a DEFAULT timestamp."""
+        assert re.search(r"created_at\s+TIMESTAMP", reviews_sql, re.IGNORECASE)
+        assert re.search(r"DEFAULT\s+NOW\(\)", reviews_sql, re.IGNORECASE)
+
+    def test_unique_constraint_on_user_product(self, reviews_sql):
+        """There is a UNIQUE constraint on (user_id, product_id)."""
+        assert re.search(
+            r"UNIQUE\s*\(\s*user_id\s*,\s*product_id\s*\)", reviews_sql, re.IGNORECASE
+        )
+
+    def test_index_on_product_id(self, reviews_sql):
+        """An index on product_id is created."""
+        assert re.search(
+            r"CREATE\s+INDEX\s+\w+\s+ON\s+reviews\s*\(\s*product_id\s*\)",
+            reviews_sql,
+            re.IGNORECASE,
+        )
+
+    def test_index_on_user_id(self, reviews_sql):
+        """An index on user_id is created."""
+        assert re.search(
+            r"CREATE\s+INDEX\s+\w+\s+ON\s+reviews\s*\(\s*user_id\s*\)",
+            reviews_sql,
+            re.IGNORECASE,
+        )
+
+    def test_index_naming_convention(self, reviews_sql):
+        """Indexes follow the idx_<table>_<column> naming convention."""
+        assert "idx_reviews_product_id" in reviews_sql
+        assert "idx_reviews_user_id" in reviews_sql
+
+    def test_fk_references_come_after_both_parent_tables(self, migration_files):
+        """reviews migration appears after users (001) and products (002)."""
+        names = [f.name for f in migration_files]
+        reviews_pos = next(i for i, n in enumerate(names) if "reviews" in n)
+        users_pos = next(i for i, n in enumerate(names) if "users" in n)
+        products_pos = next(i for i, n in enumerate(names) if "products" in n)
+        assert reviews_pos > users_pos
+        assert reviews_pos > products_pos
