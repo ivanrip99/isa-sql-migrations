@@ -1,0 +1,8 @@
+{
+  "require_primary_key": true,
+  "require_if_exists_on_drop": true,
+  "naming_convention": "snake_case",
+  "max_columns_per_table": 30,
+  "forbidden_types": ["FLOAT"],
+  "require_not_null_columns": ["id", "created_at"]
+}
